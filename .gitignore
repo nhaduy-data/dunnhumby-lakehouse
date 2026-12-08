@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+goc/
+mau/
+*.csv
+docker-compose.override.yml
