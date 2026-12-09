@@ -1,0 +1,29 @@
+version: 2
+
+sources:
+  - name: silver
+    description: "Tang silver trong Iceberg (mac dinh doc tu schema 'seed' trong 5 ngay dau, doi sang 'silver' khi noi)"
+    database: lake
+    schema: "{{ var('silver_schema', 'seed') }}"
+    tables:
+      - name: transactions
+        description: "Giao dich da lam sach, khoa (basket_id, product_id)"
+      - name: products
+        description: "Thong tin san pham da lam sach"
+        columns:
+          - name: product_id
+            data_tests: [unique, not_null]
+      - name: households
+        description: "Thong tin nhan khau hoc cua cac ho co dac diem"
+        columns:
+          - name: household_key
+            data_tests: [unique, not_null]
+      - name: campaigns
+        description: "Mo ta cac chien dich marketing"
+        columns:
+          - name: campaign
+            data_tests: [unique, not_null]
+      - name: campaign_households
+        description: "Danh sach ho nhan chien dich"
+      - name: coupon_redemptions
+        description: "Cac lan su dung coupon"

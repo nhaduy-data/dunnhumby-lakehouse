@@ -1,0 +1,23 @@
+dunnhumby:
+  target: dev
+  outputs:
+    # Dung khi TV3 chay dbt tu may ca nhan noi vao Trino (port 8085)
+    dev:
+      type: trino
+      method: none
+      user: "{{ env_var('DBT_TRINO_USER', 'dbt') }}"
+      host: "{{ env_var('DBT_TRINO_HOST', 'localhost') }}"
+      port: "{{ env_var('DBT_TRINO_PORT', '8085') | as_number }}"
+      database: "{{ env_var('DBT_TRINO_CATALOG', 'lake') }}"
+      schema: "{{ env_var('DBT_TRINO_SCHEMA', 'gold') }}"
+      threads: 4
+    # Dung khi Airflow chay dbt ben trong Docker network (trino:8080)
+    docker:
+      type: trino
+      method: none
+      user: "{{ env_var('DBT_TRINO_USER', 'airflow') }}"
+      host: "{{ env_var('DBT_TRINO_HOST', 'trino') }}"
+      port: "{{ env_var('DBT_TRINO_PORT', '8080') | as_number }}"
+      database: "{{ env_var('DBT_TRINO_CATALOG', 'lake') }}"
+      schema: "{{ env_var('DBT_TRINO_SCHEMA', 'gold') }}"
+      threads: 4

@@ -1,0 +1,30 @@
+name: dunnhumby
+version: "1.0.0"
+config-version: 2
+profile: dunnhumby
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  dunnhumby:
+    staging:
+      +materialized: ephemeral
+    marts:
+      +schema: gold
+      +materialized: table
+      +on_table_exists: replace
+
+seeds:
+  dunnhumby:
+    +schema: seed
+    +on_table_exists: replace
+    +enabled: "{{ var('silver_schema', 'seed') == 'seed' }}"
+
+vars:
+  silver_schema: seed
+  week_no: null

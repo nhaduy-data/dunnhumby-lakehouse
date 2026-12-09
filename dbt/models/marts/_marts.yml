@@ -1,0 +1,94 @@
+version: 2
+
+models:
+  - name: dim_product
+    description: "Chieu san pham da lam sach (nganh hang trong -> UNKNOWN)"
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: department
+        data_tests: [not_null]
+
+  - name: dim_campaign
+    description: "Chieu chien dich marketing"
+    columns:
+      - name: campaign
+        data_tests: [unique, not_null]
+      - name: description
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['TypeA', 'TypeB', 'TypeC']
+
+  - name: dim_date
+    description: "Bang ngay tu ngay 1 den 711 kem week_no va week_start_date"
+    columns:
+      - name: day
+        data_tests: [unique, not_null]
+      - name: week_no
+        data_tests: [not_null]
+
+  - name: dim_household
+    description: "Tat ca ho gia dinh trong giao dich kem dac diem nhan khau hoc neu co"
+    columns:
+      - name: household_key
+        data_tests: [unique, not_null]
+
+  - name: fact_sales
+    description: "Bang fact giao dich theo tung dong san pham trong gio hang; incremental delete+insert theo week_no"
+    columns:
+      - name: sales_key
+        data_tests: [unique, not_null]
+      - name: basket_id
+        data_tests: [not_null]
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id
+      - name: household_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_household')
+                field: household_key
+      - name: day
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: day
+      - name: week_no
+        data_tests: [not_null]
+
+  - name: mart_weekly_sales
+    description: "Doanh thu theo tuan va nganh hang"
+    columns:
+      - name: week_no
+        data_tests: [not_null]
+      - name: department
+        data_tests: [not_null]
+
+  - name: mart_household_spend
+    description: "Chi tieu moi ho moi tuan"
+    columns:
+      - name: week_no
+        data_tests: [not_null]
+      - name: household_key
+        data_tests: [not_null]
+
+  - name: mart_campaign_coupon
+    description: "So ho nhan va so lan dung coupon theo loai chien dich"
+    columns:
+      - name: campaign_type
+        data_tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['TypeA', 'TypeB', 'TypeC']

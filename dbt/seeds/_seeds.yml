@@ -1,0 +1,79 @@
+version: 2
+
+seeds:
+  - name: transactions
+    description: "Giao dich tuan 60-62 da lam sach (silver dap an)"
+    config:
+      column_types:
+        basket_id: bigint
+        product_id: bigint
+        household_key: bigint
+        store_id: bigint
+        day: integer
+        week_no: integer
+        trans_time: varchar
+        quantity: bigint
+        sales_value: double
+        retail_disc: double
+        coupon_disc: double
+        coupon_match_disc: double
+
+  - name: products
+    description: "San pham xuat hien trong tuan 60-62 da lam sach"
+    config:
+      column_types:
+        product_id: bigint
+        manufacturer: bigint
+        department: varchar
+        brand: varchar
+        commodity_desc: varchar
+        sub_commodity_desc: varchar
+        curr_size_of_product: varchar
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+
+  - name: households
+    description: "Dac diem nhan khau hoc cua 801 ho gia dinh"
+    config:
+      column_types:
+        household_key: bigint
+        classification_1: varchar
+        classification_2: varchar
+        classification_3: varchar
+        homeowner_desc: varchar
+        classification_4: varchar
+        classification_5: varchar
+        kid_category_desc: varchar
+    columns:
+      - name: household_key
+        data_tests: [unique, not_null]
+
+  - name: campaigns
+    description: "Danh sach 30 chien dich marketing"
+    config:
+      column_types:
+        campaign: bigint
+        description: varchar
+        start_day: integer
+        end_day: integer
+    columns:
+      - name: campaign
+        data_tests: [unique, not_null]
+
+  - name: campaign_households
+    description: "Ho gia dinh nhan chien dich"
+    config:
+      column_types:
+        household_key: bigint
+        campaign: bigint
+        description: varchar
+
+  - name: coupon_redemptions
+    description: "Cac lan ho su dung coupon trong chien dich"
+    config:
+      column_types:
+        household_key: bigint
+        day: integer
+        coupon_upc: bigint
+        campaign: bigint
