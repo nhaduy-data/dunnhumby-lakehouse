@@ -1,0 +1,228 @@
+# Stack của nhóm: lakehouse dunnhumby (sửa từ capstone/docker-compose.yml).
+# Đã bỏ: postgres (OLTP nguồn), kafka, connect (Debezium), gói Kafka trong conf/spark-defaults.conf.
+# Đã thêm: thư mục landing gắn vào Spark (chỉ đọc) và Airflow (đọc-ghi), dữ liệu gốc + ingest + dbt vào Airflow,
+#          cấu hình SeaweedFS/Trino nằm trong ./conf (không còn phụ thuộc ../L11_lakehouse_iceberg).
+#
+#   core (không profile)  seaweedfs (S3 :8333), iceberg-rest (:8181)
+#   --profile batch       spark (Spark Connect :15002, UI :4040), airflow (:8080)
+#   --profile serve       trino (:8085), metabase (:3000)
+#
+# Bật hết:   docker compose --profile batch --profile serve up -d --build
+# Dùng dữ liệu mẫu thay landing thật (5 ngày đầu):  LANDING_HOST_DIR=./mau/landing docker compose ...
+
+name: dunnhumby   # tên project cố định: volume giống nhau dù clone repo vào thư mục nào
+
+x-s3-env: &s3-env
+  AWS_ACCESS_KEY_ID: lakeadmin
+  AWS_SECRET_ACCESS_KEY: lakepassword
+  AWS_REGION: us-east-1
+
+x-airflow-common: &airflow-common
+  build: ./airflow
+  image: bde/airflow:3.3.2-dunnhumby
+  profiles: ["batch"]
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: 2
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
+    AIRFLOW__API_AUTH__JWT_SECRET: "dunnhumby-jwt-secret-change-me"
+    AIRFLOW__API__SECRET_KEY: "dunnhumby-secret-key-change-me"
+    AIRFLOW__API__WORKERS: 1
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    SPARK_REMOTE: "sc://spark:15002"
+    CAPSTONE_JOBS_DIR: /opt/airflow/jobs
+    RAW_DIR: /data/raw
+    LANDING_DIR: /data/landing
+    # DAG dunnhumby_weekly (TV4)
+    PIPELINE_MODE: ${PIPELINE_MODE:-dq_mock}        # stub | dq_mock | real
+    LAND_WEEK_SCRIPT: /opt/airflow/ingest/land_week.py
+    DBT_PROJECT_DIR: /opt/airflow/dbt
+    DBT_PROFILES_DIR: /opt/airflow/dbt
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./spark/jobs:/opt/airflow/jobs:ro
+    - ./ingest:/opt/airflow/ingest:ro
+    - ./dbt:/opt/airflow/dbt
+    - ${RAW_HOST_DIR:-./goc}:/data/raw:ro
+    - ${LANDING_HOST_DIR:-./landing}:/data/landing
+    - airflow-logs:/opt/airflow/logs
+  user: "50000:0"
+
+services:
+  # ---------------------------------------------------------------- core
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.44
+    container_name: bde-seaweedfs
+    command: >
+      server -dir=/data -ip=seaweedfs -ip.bind=0.0.0.0
+      -master.volumeSizeLimitMB=256 -volume.max=50
+      -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports: ["8333:8333", "8888:8888"]
+    volumes:
+      - ./conf/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - seaweed-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9333/cluster/status >/dev/null && wget -qO- http://localhost:8888/ >/dev/null"]
+      interval: 5s
+      retries: 30
+    mem_limit: 768m
+
+  create-bucket:
+    image: chrislusf/seaweedfs:4.44
+    container_name: bde-create-bucket
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["sleep 3; echo 's3.bucket.create -name warehouse' | weed shell -master=seaweedfs:9333"]
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.10.1
+    container_name: bde-iceberg-rest
+    depends_on:
+      create-bucket: {condition: service_completed_successfully}
+    ports: ["8181:8181"]
+    environment:
+      <<: *s3-env
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://seaweedfs:8333
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_URI: jdbc:sqlite:file:/catalog/iceberg_catalog.db
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    user: "0"
+    volumes:
+      - catalog-data:/catalog
+    mem_limit: 512m
+
+  # ---------------------------------------------------------------- batch (Spark + Airflow)
+  spark:
+    image: spark:4.1.3-python3
+    container_name: bde-spark
+    profiles: ["batch"]
+    user: "0"
+    depends_on: [iceberg-rest]
+    environment:
+      <<: *s3-env
+      SPARK_NO_DAEMONIZE: "true"
+      SPARK_SUBMIT_OPTS: "-Divy.home=/root/.ivy2"
+    command: ["/opt/spark/sbin/start-connect-server.sh"]
+    ports:
+      - "15002:15002"   # Spark Connect (gRPC)
+      - "4040:4040"     # Spark UI
+    volumes:
+      - ./conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ${LANDING_HOST_DIR:-./landing}:/data/landing:ro
+      - ivy-cache:/root/.ivy2
+      - spark-checkpoints:/checkpoints
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/15002'"]
+      interval: 10s
+      retries: 30
+      start_period: 60s
+    mem_limit: 2g
+
+  airflow-db:
+    image: postgres:18.6
+    container_name: bde-airflow-db
+    profiles: ["batch"]
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+    mem_limit: 256m
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: bde-airflow-init
+    entrypoint: /bin/bash
+    # cho user 50000 ghi được: landing (task land_week) và thư mục target/logs của dbt (task run_dbt_gold)
+    command: ["-c", "chown -R 50000:0 /opt/airflow/logs && chmod -R a+rwX /data/landing && mkdir -p /opt/airflow/dbt/target /opt/airflow/dbt/logs /opt/airflow/dbt/dbt_packages && chmod a+rwX /opt/airflow/dbt && chmod -R a+rwX /opt/airflow/dbt/target /opt/airflow/dbt/logs /opt/airflow/dbt/dbt_packages && /entrypoint airflow version"]
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+    user: "0:0"
+    depends_on:
+      airflow-db: {condition: service_healthy}
+
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: bde-airflow-apiserver
+    command: api-server
+    ports: ["8080:8080"]
+    restart: unless-stopped
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    mem_limit: 1g
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: bde-airflow-scheduler
+    command: scheduler
+    restart: unless-stopped
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    mem_limit: 1g
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: bde-airflow-dag-processor
+    command: dag-processor
+    restart: unless-stopped
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    mem_limit: 768m
+
+  # ---------------------------------------------------------------- serve
+  trino:
+    image: trinodb/trino:483
+    container_name: bde-trino
+    profiles: ["serve"]
+    depends_on: [iceberg-rest]
+    ports: ["8085:8080"]
+    volumes:
+      - ./conf/trino/catalog/lake.properties:/etc/trino/catalog/lake.properties:ro
+      - ./conf/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./conf/trino/config.properties:/etc/trino/config.properties:ro
+      - ./sql:/sql:ro
+    mem_limit: 1600m
+
+  # Metabase có sẵn driver "Starburst (Trino)". Kết nối: host trino, port 8080, catalog lake, schema gold.
+  metabase:
+    image: metabase/metabase:v0.63.18.1
+    container_name: bde-metabase
+    profiles: ["serve"]
+    depends_on: [trino]
+    ports: ["3000:3000"]
+    environment:
+      JAVA_OPTS: "-Xmx768m"
+      MB_DB_FILE: /metabase-data/metabase.db
+      MB_ANON_TRACKING_ENABLED: "false"
+    volumes:
+      - metabase-data:/metabase-data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:3000/api/health | grep -q ok"]
+      interval: 10s
+      retries: 30
+      start_period: 60s
+    mem_limit: 1500m
+
+volumes:
+  seaweed-data:
+  catalog-data:
+  ivy-cache:
+  spark-checkpoints:
+  airflow-db:
+  airflow-logs:
+  metabase-data:

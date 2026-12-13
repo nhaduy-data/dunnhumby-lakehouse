@@ -4,3 +4,8 @@ goc/
 mau/
 *.csv
 docker-compose.override.yml
+landing/
+data/
+measurements/
+capstone/
+*.tmp

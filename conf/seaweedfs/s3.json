@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "lakeadmin",
+      "credentials": [{"accessKey": "lakeadmin", "secretKey": "lakepassword"}],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}
