@@ -6,7 +6,7 @@ FROM apache/airflow:slim-3.3.2-python3.12
 RUN pip install --no-cache-dir \
     "apache-airflow[postgres]==${AIRFLOW_VERSION}" \
     "pyspark-client==4.1.3" \
-    "dbt-core~=1.9.0" "dbt-trino~=1.9.0"
+    "dbt-core>=1.10,<2" "dbt-trino>=1.10,<2"
 
 # Tránh ModuleNotFoundError khi DagBag parse DAG hoặc import spark/jobs
 ENV PYTHONPATH="/opt/airflow/dags:/opt/airflow/jobs:${PYTHONPATH}"

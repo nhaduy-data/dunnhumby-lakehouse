@@ -122,9 +122,14 @@ def dunnhumby_weekly():
 
     @task
     def land_week() -> int:
-        week_no = resolve_week_no(get_current_context())
+        ctx = get_current_context()
+        week_no = resolve_week_no(ctx)
         if PIPELINE_MODE in ("stub", "dq_mock"):
             print(f"[{PIPELINE_MODE.upper()}] land_week: week={week_no:03d}")
+            return week_no
+        conf = (ctx.get("dag_run").conf or {}) if ctx.get("dag_run") else {}
+        if conf.get("skip_landing"):
+            print(f"[REAL] land_week: skip_landing=True, dùng sẵn file landing của tuần {week_no:03d}")
             return week_no
         subprocess.run(["python", INGEST_SCRIPT, "--week", str(week_no)], check=True)
         return week_no
@@ -191,6 +196,8 @@ def dunnhumby_weekly():
                 DBT_PROFILES_DIR,
                 "--target",
                 "docker",
+                "--threads",
+                "1",
                 "--vars",
                 dbt_vars,
             ],
