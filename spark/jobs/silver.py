@@ -20,13 +20,14 @@ SILVER_REFERENCE = {
         FROM lake.bronze.hh_demographic""",
     "campaigns": """
         SELECT try_cast(campaign AS INT)  AS campaign,
-               description                AS campaign_type,
+               description,
                try_cast(start_day AS INT) AS start_day,
                try_cast(end_day AS INT)   AS end_day
         FROM lake.bronze.campaign_desc""",
     "campaign_households": """
         SELECT try_cast(household_key AS BIGINT) AS household_key,
-               try_cast(campaign AS INT)         AS campaign
+               try_cast(campaign AS INT)         AS campaign,
+               description
         FROM lake.bronze.campaign_table""",
     "coupons": """
         SELECT DISTINCT try_cast(coupon_upc AS BIGINT) AS coupon_upc,
