@@ -1,7 +1,7 @@
 import argparse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import get_spark
-
+from pyspark.sql import functions as F
 SILVER_REFERENCE = {
     "products": """
         SELECT try_cast(product_id AS BIGINT)  AS product_id,
@@ -122,9 +122,68 @@ def silver_transactions(spark, week):
     return {"transactions": n_silver, "quarantine": n_quar}
 
 
+DISPLAY_CODES = "('0','1','2','3','4','5','6','7','9','A')"
+MAILER_CODES = "('0','A','C','D','F','H','J','L','P','X','Z')"
+
+
+def silver_causal(spark, week):
+    if not spark.catalog.tableExists("lake.bronze.causal"):
+        return {"causal": 0, "causal_quarantine": 0}
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.silver")
+
+    # 1. Gắn lý do lỗi cho từng dòng của tuần này (NULL = không lỗi)
+    spark.sql(f"""
+        CREATE OR REPLACE TEMP VIEW causal_checked AS
+        SELECT *,
+          CASE
+            WHEN try_cast(product_id AS BIGINT) IS NULL
+              OR try_cast(store_id AS INT) IS NULL
+              THEN 'thiếu cột bắt buộc hoặc sai kiểu'
+            WHEN display IS NULL OR display NOT IN {DISPLAY_CODES}
+              THEN 'mã display lạ'
+            WHEN mailer IS NULL OR mailer NOT IN {MAILER_CODES}
+              THEN 'mã mailer lạ'
+          END AS ly_do
+        FROM lake.bronze.causal
+        WHERE week_no = {week}
+    """)
+
+    # 2. Quarantine: xoá dòng lỗi cũ của tuần này rồi ghi dòng lỗi mới
+    q = "lake.silver.causal_quarantine"
+    spark.sql(f"CREATE TABLE IF NOT EXISTS {q} USING iceberg PARTITIONED BY (week_no) "
+              f"AS SELECT * FROM causal_checked WHERE 1 = 0")
+    spark.sql(f"DELETE FROM {q} WHERE week_no = {week}")
+    spark.sql(f"INSERT INTO {q} SELECT * FROM causal_checked WHERE ly_do IS NOT NULL")
+
+    # 3. Dòng sạch: đổi kiểu và gộp các dòng trùng khoá
+    clean = spark.sql("""
+        SELECT CAST(product_id AS BIGINT) AS product_id,
+               CAST(store_id AS INT)      AS store_id,
+               week_no,
+               max(display)               AS display,
+               max(mailer)                AS mailer,
+               max(display) <> '0'        AS on_display,
+               max(mailer) <> '0'         AS in_mailer
+        FROM causal_checked
+        WHERE ly_do IS NULL
+        GROUP BY 1, 2, 3
+    """)
+
+    # 4. Ghi đè đúng ngăn tuần này
+    t = "lake.silver.causal"
+    if spark.catalog.tableExists(t):
+        clean.writeTo(t).overwritePartitions()
+    else:
+        clean.writeTo(t).using("iceberg").partitionedBy(F.col("week_no")).create()
+
+    n = spark.sql(f"SELECT count(*) FROM {t} WHERE week_no = {week}").collect()[0][0]
+    nq = spark.sql(f"SELECT count(*) FROM {q} WHERE week_no = {week}").collect()[0][0]
+    return {"causal": n, "causal_quarantine": nq}
+
 def run(spark, week: int) -> dict:
     out = silver_reference(spark)
     out.update(silver_transactions(spark, week))
+    out.update(silver_causal(spark, week))
     return out
 
 
