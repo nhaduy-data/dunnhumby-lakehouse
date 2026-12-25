@@ -45,6 +45,29 @@ def _check_bronze(spark, week: int) -> list[dict[str, Any]]:
                 "detail": f"bỏ qua cho tuần {week} (< 16), bronze_cnt={cnt}",
             }
         )
+
+    if 9 <= week <= 101:
+        causal_cnt = int(
+            _scalar(
+                spark,
+                f"SELECT COUNT(*) FROM lake.bronze.causal WHERE CAST(week_no AS INT) = {week}",
+            )
+        )
+        results.append(
+            {
+                "rule": "bronze_causal_row_range",
+                "passed": 300000 <= causal_cnt <= 600000,
+                "detail": f"bronze_causal_cnt={causal_cnt} (yêu cầu 300000..600000 cho tuần 9..101)",
+            }
+        )
+    else:
+        results.append(
+            {
+                "rule": "bronze_causal_row_range",
+                "passed": True,
+                "detail": f"bỏ qua cho tuần {week} (causal chỉ có tuần 9..101)",
+            }
+        )
     return results
 
 
@@ -108,7 +131,7 @@ def _check_silver(spark, week: int) -> list[dict[str, Any]]:
         )
     )
 
-    return [
+    results = [
         {
             "rule": "silver_reconciliation",
             "passed": bronze_cnt == (silver_cnt + quarantine_cnt),
@@ -134,6 +157,80 @@ def _check_silver(spark, week: int) -> list[dict[str, Any]]:
         },
     ]
 
+    if 9 <= week <= 101:
+        causal_dup_cnt = int(
+            _scalar(
+                spark,
+                f"""
+                SELECT COUNT(*) FROM (
+                    SELECT product_id, store_id
+                    FROM lake.silver.causal
+                    WHERE week_no = {week}
+                    GROUP BY product_id, store_id
+                    HAVING COUNT(*) > 1
+                ) t
+                """,
+            )
+        )
+        bronze_causal_distinct = int(
+            _scalar(
+                spark,
+                f"""
+                SELECT COUNT(*) FROM (
+                    SELECT DISTINCT product_id, store_id
+                    FROM lake.bronze.causal
+                    WHERE CAST(week_no AS INT) = {week}
+                ) t
+                """,
+            )
+        )
+        silver_causal_cnt = int(
+            _scalar(
+                spark,
+                f"SELECT COUNT(*) FROM lake.silver.causal WHERE week_no = {week}",
+            )
+        )
+        quar_causal_cnt = int(
+            _scalar(
+                spark,
+                f"SELECT COUNT(*) FROM lake.silver.causal_quarantine WHERE week_no = {week}",
+            )
+        )
+        results.extend(
+            [
+                {
+                    "rule": "silver_causal_pk_unique",
+                    "passed": causal_dup_cnt == 0,
+                    "detail": f"causal_dup_cnt={causal_dup_cnt} (yêu cầu == 0)",
+                },
+                {
+                    "rule": "silver_causal_reconciliation",
+                    "passed": bronze_causal_distinct == (silver_causal_cnt + quar_causal_cnt),
+                    "detail": (
+                        f"bronze_distinct={bronze_causal_distinct}, silver={silver_causal_cnt}, "
+                        f"quarantine={quar_causal_cnt} (silver+quarantine={silver_causal_cnt + quar_causal_cnt})"
+                    ),
+                },
+            ]
+        )
+    else:
+        results.extend(
+            [
+                {
+                    "rule": "silver_causal_pk_unique",
+                    "passed": True,
+                    "detail": f"bỏ qua cho tuần {week} (causal chỉ có tuần 9..101)",
+                },
+                {
+                    "rule": "silver_causal_reconciliation",
+                    "passed": True,
+                    "detail": f"bỏ qua cho tuần {week} (causal chỉ có tuần 9..101)",
+                },
+            ]
+        )
+
+    return results
+
 
 def _check_gold(spark, week: int) -> list[dict[str, Any]]:
     gold_rev = float(
@@ -149,12 +246,31 @@ def _check_gold(spark, week: int) -> list[dict[str, Any]]:
         )
     )
     diff = abs(gold_rev - silver_rev)
+
+    promo_lines = int(
+        _scalar(
+            spark,
+            f"SELECT COALESCE(SUM(line_count), 0) FROM lake.gold.mart_promo_sales WHERE week_no = {week}",
+        )
+    )
+    fact_lines = int(
+        _scalar(
+            spark,
+            f"SELECT COUNT(*) FROM lake.gold.fact_sales WHERE week_no = {week}",
+        )
+    )
+
     return [
         {
             "rule": "gold_revenue_match",
             "passed": diff < 0.01,
             "detail": f"gold_rev={gold_rev:.2f}, silver_rev={silver_rev:.2f}, diff={diff:.4f} (yêu cầu < 0.01)",
-        }
+        },
+        {
+            "rule": "gold_promo_line_count_match",
+            "passed": promo_lines == fact_lines,
+            "detail": f"mart_promo_sales_lines={promo_lines}, fact_sales_lines={fact_lines} (yêu cầu bằng nhau)",
+        },
     ]
 
 

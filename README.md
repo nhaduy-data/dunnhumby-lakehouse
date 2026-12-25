@@ -95,3 +95,7 @@ Metabase dùng ~88-90% giới hạn: nếu bị tắt đột ngột, tăng `mem_
 - Tên container đổi tiền tố `cap-` thành `bde-`.
 - `airflow/Dockerfile`: gộp bản capstone với phần TV4 thêm (dbt-core, dbt-trino, PYTHONPATH), build từ `apache/airflow:slim-3.3.2-python3.12` nên không cần build capstone trước.
 - Airflow có thêm biến `PIPELINE_MODE` (mặc định `dq_mock`; ngày 6-7 chạy `PIPELINE_MODE=real docker compose ...`), `LAND_WEEK_SCRIPT=/opt/airflow/ingest/land_week.py`, `DBT_PROJECT_DIR`, `DBT_PROFILES_DIR`.
+
+## 7. Chạy DAG trên Airflow UI (TV4)
+- Khi bấm **Trigger** cho DAG `dunnhumby_weekly` trên Airflow UI, bắt buộc chọn **Logical Date** là **thứ Hai** của tuần muốn chạy (quy ước **Tuần 1 = `2024-01-01`** UTC, mỗi tuần cộng 7 ngày).
+- Một số mốc thường dùng: Tuần 5 = `2024-01-29`, Tuần 60 = `2025-02-17`, Tuần 61 = `2025-02-24`, Tuần 62 = `2025-03-03`, Tuần 63 = `2025-03-10`.
