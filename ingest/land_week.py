@@ -8,6 +8,8 @@ Cách dùng:
 Kết quả (đúng hợp đồng dữ liệu, mục 1):
     landing/transactions/week_060.csv   giao dịch của đúng tuần đó, giữ nguyên dòng gốc
     landing/reference/<6 bảng>.csv      chép nguyên file gốc
+    landing/causal/week_060.csv         causal_data của đúng tuần đó (chỉ có tuần 9-101);
+                                        tuần không có dòng nào thì in thông báo, không tạo file
 
 Chạy lại cùng tuần thì ghi đè (ghi ra file tạm rồi đổi tên), không tạo bản sao.
 Không dùng thư viện ngoài, chạy được trong container Airflow.
@@ -27,6 +29,7 @@ REFERENCE_FILES = [
     "coupon_redempt.csv",
 ]
 TRANSACTION_FILE = "transaction_data.csv"
+CAUSAL_FILE = "causal_data.csv"
 WEEK_COLUMN = "WEEK_NO"
 MIN_WEEK, MAX_WEEK = 1, 102
 
@@ -78,6 +81,43 @@ def land_transactions(raw_dir, landing_dir, week):
     return dst, rows
 
 
+def land_causal(raw_dir, landing_dir, week):
+    """Lọc causal_data.csv theo WEEK_NO. Trả về (đường dẫn hoặc None, số dòng).
+
+    File gốc ~700 MB nên đọc dạng bytes và chỉ tách tới cột WEEK_NO.
+    Tuần không có dòng nào (1-8, 102) là bình thường: không tạo file, không báo lỗi.
+    """
+    src = os.path.join(raw_dir, CAUSAL_FILE)
+    if not os.path.isfile(src):
+        print(f"Không thấy {src}: bỏ qua causal (chép causal_data.csv vào thư mục dữ liệu gốc để nạp)")
+        return None, 0
+    out_dir = os.path.join(landing_dir, "causal")
+    os.makedirs(out_dir, exist_ok=True)
+    dst = os.path.join(out_dir, f"week_{week:03d}.csv")
+    tmp = dst + ".tmp"
+    target = str(week).encode()
+    rows = 0
+    with open(src, "rb") as fin, open(tmp, "wb", buffering=1 << 20) as fout:
+        header = fin.readline()
+        cols = header.rstrip(b"\r\n").split(b",")
+        if WEEK_COLUMN.encode() not in cols:
+            sys.exit(f"Không thấy cột {WEEK_COLUMN} trong {src}")
+        idx = cols.index(WEEK_COLUMN.encode())
+        fout.write(header)
+        for line in fin:
+            if line.split(b",", idx + 1)[idx] == target:
+                fout.write(line)
+                rows += 1
+    if rows == 0:
+        os.remove(tmp)
+        if os.path.exists(dst):  # lần chạy trước có file thì xoá để landing khớp dữ liệu gốc
+            os.remove(dst)
+        print(f"Tuần {week} không có dữ liệu causal (chỉ có tuần 9-101): bỏ qua, không tạo file")
+        return None, 0
+    os.replace(tmp, dst)
+    return dst, rows
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--week", type=int, required=True, help="số tuần 1-102")
@@ -92,7 +132,8 @@ def main():
     t0 = time.time()
     land_reference(args.raw_dir, args.landing_dir)
     dst, rows = land_transactions(args.raw_dir, args.landing_dir, args.week)
-    print(f"week={args.week} rows={rows} file={dst} "
+    cdst, crows = land_causal(args.raw_dir, args.landing_dir, args.week)
+    print(f"week={args.week} rows={rows} file={dst} causal_rows={crows} causal_file={cdst} "
           f"reference={len(REFERENCE_FILES)} seconds={time.time() - t0:.1f}")
 
 

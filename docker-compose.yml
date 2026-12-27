@@ -5,7 +5,7 @@
 #
 #   core (không profile)  seaweedfs (S3 :8333), iceberg-rest (:8181)
 #   --profile batch       spark (Spark Connect :15002, UI :4040), airflow (:8080)
-#   --profile serve       trino (:8085), metabase (:3000)
+#   --profile serve       trino (:8085), metabase (:3000), superset (:8088)
 #
 # Bật hết:   docker compose --profile batch --profile serve up -d --build
 # Dùng dữ liệu mẫu thay landing thật (5 ngày đầu):  LANDING_HOST_DIR=./mau/landing docker compose ...
@@ -218,6 +218,38 @@ services:
       start_period: 60s
     mem_limit: 1500m
 
+  # Superset (TV1 tuần 2): dashboard mới, TV3 dựng biểu đồ. Đăng nhập admin / admin (đổi qua SUPERSET_ADMIN_PASSWORD).
+  # Kết nối Trino tạo sẵn: trino://superset@trino:8080/lake (tên "Lakehouse (Trino)").
+  superset:
+    build: ./conf/superset
+    image: bde/superset:6.0.0-trino
+    container_name: bde-superset
+    profiles: ["serve"]
+    depends_on: [trino]
+    ports: ["8088:8088"]
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-dunnhumby-superset-secret-change-me}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./conf/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - superset-data:/app/superset_home
+    command:
+      - /bin/sh
+      - -c
+      - >
+        superset db upgrade &&
+        (superset fab create-admin --username admin --firstname Admin --lastname Dunnhumby
+        --email admin@dunnhumby.local --password "$$SUPERSET_ADMIN_PASSWORD" || true) &&
+        superset init &&
+        (superset set-database-uri -d "Lakehouse (Trino)" -u "trino://superset@trino:8080/lake" || true) &&
+        exec /app/docker/entrypoints/run-server.sh
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8088/health | grep -q OK"]
+      interval: 10s
+      retries: 30
+      start_period: 90s
+    mem_limit: 1200m
+
 volumes:
   seaweed-data:
   catalog-data:
@@ -226,3 +258,4 @@ volumes:
   airflow-db:
   airflow-logs:
   metabase-data:
+  superset-data:

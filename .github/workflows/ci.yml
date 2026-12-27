@@ -1,0 +1,32 @@
+# Kiểm tra tự động mỗi lần push và mỗi Pull Request (TV1 tuần 2).
+# Bắt lỗi cú pháp Python, lỗi tham chiếu model dbt và lỗi cú pháp docker-compose ngay lúc push.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Kiểm tra cú pháp mọi file .py
+        run: git ls-files -z '*.py' | xargs -0 -r python -m py_compile
+
+      - name: Cài dbt (cùng bản với airflow/Dockerfile)
+        run: pip install "dbt-core>=1.10,<2" "dbt-trino>=1.10,<2"
+
+      - name: dbt parse (không cần Trino đang chạy)
+        working-directory: dbt
+        run: dbt parse --profiles-dir . --target dev
+
+      - name: Kiểm tra docker-compose.yml
+        run: docker compose --profile batch --profile serve config --quiet

@@ -18,4 +18,4 @@ until docker exec bde-trino trino --execute "SELECT 1" >/dev/null 2>&1; do print
 echo
 docker exec -i bde-trino trino --catalog lake -f /sql/init_schemas.sql | grep -v "CREATE SCHEMA"
 docker compose "${profiles[@]}" ps --format 'table {{.Name}}\t{{.Status}}'
-echo "Trino http://localhost:8085 | Metabase http://localhost:3000$([[ "${1:-}" == "all" ]] && echo ' | Airflow http://localhost:8080')"
+echo "Trino http://localhost:8085 | Metabase http://localhost:3000 | Superset http://localhost:8088$([[ "${1:-}" == "all" ]] && echo ' | Airflow http://localhost:8080')"
