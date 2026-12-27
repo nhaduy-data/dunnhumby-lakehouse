@@ -56,11 +56,15 @@ docker exec -i bde-trino trino --catalog lake -f /sql/init_schemas.sql
 
 ## 4. Thả dữ liệu vào landing
 ```bash
-python ingest/land_week.py --week 60      # -> landing/transactions/week_060.csv (28.137 dòng) + 6 bảng tham chiếu
+python ingest/land_week.py --week 60      # -> landing/transactions/week_060.csv (28.137 dòng), landing/causal/week_060.csv (373.797 dòng) + 6 bảng tham chiếu
 python ingest/land_week.py --week 61      # 28.789 dòng
 python ingest/land_week.py --week 62      # 26.745 dòng
 ```
 - Chạy lại cùng tuần thì file được ghi đè, số dòng không đổi.
+- Causal: cần `goc/causal_data.csv`. Tuần 9-101 tạo `landing/causal/week_NNN.csv` (tuần 61: 420.657, tuần 62: 355.562 dòng).
+  Tuần 1-8 và 102 không có causal: script in thông báo, không tạo file, không báo lỗi (`--week 5` thoát mã 0).
+  Thiếu file `causal_data.csv` thì chỉ bỏ qua phần causal.
+- Thời gian một tuần (giao dịch + causal + 6 bảng tham chiếu): 6-8 giây, đo 27/12/2026; phần lớn là quét causal_data.csv (~700 MB).
 - Đổi đường dẫn bằng `--raw-dir`, `--landing-dir` hoặc biến môi trường `RAW_DIR`, `LANDING_DIR`.
 - Trong container Airflow (biến `RAW_DIR`, `LANDING_DIR` đã đặt sẵn): `python /opt/airflow/ingest/land_week.py --week 60`.
 

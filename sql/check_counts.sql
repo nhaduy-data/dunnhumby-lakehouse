@@ -73,3 +73,34 @@ ORDER BY tbl;
 -- Kỳ vọng bronze: product 92353, hh_demographic 801, campaign_desc 30,
 -- campaign_table 7208, coupon 124548, coupon_redempt 2318.
 -- silver.coupons = 124548 - 5164 = 119384 (bỏ dòng trùng hoàn toàn).
+
+-- 5) causal_data theo tuần ở bronze, silver, quarantine (đợt mở rộng, chạy được khi TV2 đã tạo 3 bảng causal)
+--    Mỗi tuần: bronze = silver + quarantine + dòng bị gộp (khoá trùng gộp bằng max).
+--    Chỉ có tuần 9-101; tuần khác không có dòng nào là bình thường.
+WITH expected (week_no, bronze, silver, quarantine, gop) AS (
+    VALUES (60, 373797, 373701, 0, 96), (61, 420657, 420117, 0, 540), (62, 355562, 355461, 0, 101)
+),
+b AS (SELECT CAST(week_no AS integer) w, count(*) n FROM lake.bronze.causal GROUP BY 1),
+s AS (SELECT CAST(week_no AS integer) w, count(*) n FROM lake.silver.causal GROUP BY 1),
+q AS (SELECT CAST(week_no AS integer) w, count(*) n FROM lake.silver.causal_quarantine GROUP BY 1),
+weeks AS (SELECT w FROM b UNION SELECT w FROM s UNION SELECT week_no FROM expected)
+SELECT weeks.w AS week_no,
+       b.n AS bronze, s.n AS silver, coalesce(q.n, 0) AS quarantine,
+       b.n - s.n - coalesce(q.n, 0) AS dong_bi_gop,
+       e.bronze AS bronze_dap_an, e.silver AS silver_dap_an,
+       CASE WHEN e.week_no IS NULL THEN NULL
+            ELSE (b.n = e.bronze AND s.n = e.silver AND coalesce(q.n, 0) = e.quarantine
+                  AND b.n - s.n - coalesce(q.n, 0) = e.gop) END AS ok
+FROM weeks
+LEFT JOIN b ON b.w = weeks.w
+LEFT JOIN s ON s.w = weeks.w
+LEFT JOIN q ON q.w = weeks.w
+LEFT JOIN expected e ON e.week_no = weeks.w
+ORDER BY week_no;
+
+-- 6) silver.causal: khoá (product_id, store_id, week_no) không được trùng (kỳ vọng 0 dòng)
+SELECT product_id, store_id, week_no, count(*) AS so_dong
+FROM lake.silver.causal
+GROUP BY 1, 2, 3
+HAVING count(*) > 1
+LIMIT 20;
